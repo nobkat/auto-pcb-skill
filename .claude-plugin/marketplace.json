@@ -1,0 +1,14 @@
+{
+  "name": "auto-pcb-skill",
+  "owner": {
+    "name": "Noboru Katayama"
+  },
+  "description": "Claude Code skill for designing printed circuit boards from atopile to fab-ready files.",
+  "plugins": [
+    {
+      "name": "pcb-pipeline",
+      "source": "./",
+      "description": "Design a PCB end to end: atopile circuit, KiCad layout, Freerouting autorouting, DRC, gerbers, BOM and pick-and-place for fabs such as JLCPCB."
+    }
+  ]
+}

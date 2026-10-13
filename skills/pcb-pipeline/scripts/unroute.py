@@ -6,10 +6,11 @@ matches the layout, and quietly leaves connections unrouted. Clear them first.
 
 Locked tracks are kept: that is how hand-routed critical nets are protected.
 
-Copper pours are cleared too. They are re-added after the session comes back,
-and leaving them in place would send them to the router as planes, which on a
-two-layer board leaves it nowhere to put the signals. The antenna keep-out is
-kept, because the router does need to see that.
+Pours added after routing (zones named auto-pcb-post-*) are cleared too. They are
+re-added after the session comes back, and leaving them in place would send them
+to the router as planes, which on a two-layer board leaves it nowhere to put the
+signals. Copper and keep-outs placed before routing (auto-pcb-pre-*, -keep-*,
+-route-*) are kept, because the router does need to see those.
 
   $(scripts/kicad_python.sh) scripts/unroute.py board.kicad_pcb
 """
@@ -19,20 +20,15 @@ import sys
 
 import pcbnew
 
-
-TAG = "auto-pcb"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pcbkit import POST  # noqa: E402
 
 
 def main(pcb_path: str) -> int:
     board = pcbnew.LoadBoard(pcb_path)
     tracks = [t for t in board.GetTracks() if not t.IsLocked()]
     locked = len(board.GetTracks()) - len(tracks)
-    zones = [
-        z
-        for z in board.Zones()
-        if (z.GetZoneName() or "").startswith(TAG)
-        and not (z.GetZoneName() or "").startswith(f"{TAG}-antenna")
-    ]
+    zones = [z for z in board.Zones() if (z.GetZoneName() or "").startswith(POST)]
     for item in tracks + zones:
         board.Remove(item)
     board.Save(pcb_path)

@@ -94,7 +94,7 @@ ring.SetWidth(mm(外径 - 内径))
 `SwigPyObject` になり、`GetBoardEdgesBoundingBox` すら呼べない。
 「前回足したものを消す → 足し直す」を 1 本のスクリプトでやるなら、消す段を
 `subprocess` で自分自身を別引数で起動して行い、足す段は新しいプロセスで読む。
-(`examples/finish_board_4layer.py` の `main()`)
+(`scripts/finish_board.py` の `main()`)
 
 ## 向きとパッドの位置
 

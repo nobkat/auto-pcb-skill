@@ -1,0 +1,9 @@
+{
+  "name": "pcb-pipeline",
+  "version": "2.0.0",
+  "description": "Design a PCB end to end: atopile circuit, KiCad layout, Freerouting autorouting, DRC, gerbers, BOM and pick-and-place for fabs such as JLCPCB.",
+  "author": { "name": "Noboru Katayama" },
+  "repository": "https://github.com/nobkat/auto-pcb-skill",
+  "license": "MIT",
+  "keywords": ["pcb", "kicad", "atopile", "freerouting", "jlcpcb", "electronics"]
+}

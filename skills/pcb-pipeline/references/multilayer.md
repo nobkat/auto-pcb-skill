@@ -1,7 +1,7 @@
 # 4 層・内層 GND 面の基板を自動配線で仕上げる
 
 内層 2 枚を GND 面、表裏を部品と信号にする構成を、Freerouting で完走させる手順。
-実装の見本は `examples/finish_board_4layer.py`。
+設定の見本は `examples/dcdc-4layer/finish.py`、実装は `scripts/finish_board.py`。
 
 ## 工程
 

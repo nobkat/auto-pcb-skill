@@ -142,8 +142,8 @@ KiCad はゾーンを DSN に `(plane <ネット> (polygon ...))` として書�
 
 **所要時間**は、100 部品・4 層で 1 回 5〜9 分。
 
-禁止領域の出し入れと掃除の実装は `examples/finish_board_4layer.py` の
-`pre()` と `clear_previous()`。やり直しのループはこう書く。
+禁止領域の出し入れと掃除の実装は `scripts/finish_board.py` の
+`pre()` と `clear()`。やり直しのループはこう書く。
 
 ```make
 ROUTE_TRIES ?= 3

@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
-# Rasterise an SVG for eyeballing. macOS' Quick Look renders into a square and
-# crops, so pad the canvas to a square first.
+# Rasterise an SVG for eyeballing.
+# rsvg-convert (librsvg) when it is installed; otherwise macOS' Quick Look, which
+# renders into a square and crops, so the canvas is padded to a square first.
 set -euo pipefail
 SRC="$1"
 OUT_DIR="${2:-$(dirname "$SRC")}"
+PNG="$OUT_DIR/$(basename "${SRC%.svg}").png"
+if command -v rsvg-convert >/dev/null 2>&1; then
+  rsvg-convert -w 2000 -b white "$SRC" -o "$PNG"
+  echo "$PNG"
+  exit 0
+fi
+command -v qlmanage >/dev/null 2>&1 || { echo "need rsvg-convert (librsvg) or macOS qlmanage" >&2; exit 1; }
 SIDE=$(python3 - "$SRC" <<'PY'
 import re, sys
 head = open(sys.argv[1]).read(400)
@@ -22,5 +30,5 @@ s = re.sub(r'viewBox="[^"]+"', f'viewBox="0 0 {side} {side}"', s, count=1)
 open(dst, "w").write(s)
 PY
 qlmanage -t -s 2000 -o "$OUT_DIR" "$TMP" >/dev/null 2>&1
-mv "$OUT_DIR/square.svg.png" "$OUT_DIR/$(basename "${SRC%.svg}").png"
-echo "$OUT_DIR/$(basename "${SRC%.svg}").png"
+mv "$OUT_DIR/square.svg.png" "$PNG"
+echo "$PNG"

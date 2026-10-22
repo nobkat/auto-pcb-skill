@@ -1,7 +1,7 @@
 # auto-pcb-skill
 
-回路の記述から製造業者への発注ファイルまでを、Claude Code に通しで作らせるための
-スキル `pcb-pipeline` です。
+回路の記述から製造業者への発注ファイルまでを、コーディングエージェント
+(Claude Code または Codex) に通しで作らせるためのスキル `pcb-pipeline` です。
 
 - 回路と部品選定: [atopile](https://atopile.io) 0.15.8
 - 配置・DRC・ガーバー: [KiCad](https://www.kicad.org) 10
@@ -12,11 +12,13 @@
 差動ペア、BGA、高電圧、RF 整合のように形そのものが回路になる部分は、その部分だけ
 手で決めて固定し、残りを自動にします。
 
-*English: a Claude Code skill that takes a board from an atopile circuit through KiCad
+*English: a Claude Code / Codex skill that takes a board from an atopile circuit through KiCad
 placement, Freerouting autorouting and DRC to gerbers, BOM and pick-and-place files.
 The skill text is in Japanese.*
 
 ## インストール
+
+### Claude Code
 
 Claude Code のセッションで:
 
@@ -25,13 +27,40 @@ Claude Code のセッションで:
 /plugin install pcb-pipeline@auto-pcb-skill
 ```
 
-プラグインを使わずに入れる場合は、`skills/pcb-pipeline` を `~/.claude/skills/`
-(自分の全プロジェクト) か、プロジェクトの `.claude/skills/` (そのプロジェクトだけ。
-コミットすればチームで共有できる) に置きます。
+### Codex
+
+ターミナルでマーケットプレイスを追加し、Codex の `/plugins` から
+`pcb-pipeline` を入れます。
+
+```sh
+codex plugin marketplace add nobkat/auto-pcb-skill
+codex plugin add pcb-pipeline@auto-pcb-skill   # /plugins の代わりにこれでもよい
+```
+
+Codex デスクトップ (ChatGPT アプリの Codex) は CLI と設定 (`~/.codex/config.toml`) を
+共有するので、上と同じくマーケットプレイスを追加します。`codex` が PATH に無ければ
+アプリ同梱の CLI を使います。
+
+```sh
+/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex plugin marketplace add nobkat/auto-pcb-skill
+```
+
+そのあとアプリのサイドバーの Plugins を開き、マーケットプレイス `auto-pcb-skill` を選んで
+`pcb-pipeline` を入れます。
+
+### プラグインを使わずに入れる
+
+`skills/pcb-pipeline` を、使うエージェントのスキルの置き場所に置きます。
+
+| | 自分の全プロジェクト | そのプロジェクトだけ (コミットすればチームで共有できる) |
+| --- | --- | --- |
+| Claude Code | `~/.claude/skills/` | `.claude/skills/` |
+| Codex | `~/.agents/skills/` | `.agents/skills/` |
 
 ```sh
 git clone https://github.com/nobkat/auto-pcb-skill
-ln -s "$PWD/auto-pcb-skill/skills/pcb-pipeline" ~/.claude/skills/pcb-pipeline
+ln -s "$PWD/auto-pcb-skill/skills/pcb-pipeline" ~/.claude/skills/pcb-pipeline   # Claude Code
+ln -s "$PWD/auto-pcb-skill/skills/pcb-pipeline" ~/.agents/skills/pcb-pipeline   # Codex
 ```
 
 ## 道具の準備
@@ -51,17 +80,17 @@ ato auth login   # ブラウザが開く。部品選定に必要
 
 ## 使い方
 
-基板のプロジェクト用に空のフォルダを作り、そこで Claude Code を開いて頼みます。
+基板のプロジェクト用に空のフォルダを作り、そこで Claude Code か Codex を開いて頼みます。
 
 ```
 /pcb-pipeline USB-C 入力で 3.3V を作る 2 層基板。50 x 30 mm、JLCPCB で実装まで
 ```
 
-スキル名を付けずに「この回路で基板を作って」と頼んでも読み込まれます。
+Codex では `$pcb-pipeline` で呼びます。スキル名を付けずに「この回路で基板を作って」と頼んでも読み込まれます。
 伝えるとよいのは、回路の中身 (使う IC、入出力、電流)、大きさと層数、発注先、
 実装まで頼むかどうかです。
 
-Claude はプロジェクトに次のものを作り、`make` で工程を回します。
+エージェントはプロジェクトに次のものを作り、`make` で工程を回します。
 
 ```
 Makefile                      examples/Makefile を写したもの
@@ -86,10 +115,13 @@ out/                          ガーバー、BOM、実装座標
 
 ```
 skills/pcb-pipeline/
-  SKILL.md        手順と落とし穴 (Claude が読む)
+  SKILL.md        手順と落とし穴 (エージェントが読む)
   references/     道具ごとの癖、多層基板、回路の種類ごとの知見、製造業者ごとの知見
   scripts/        基板に依存しない処理 (配置、DSN/SES、仕上げ、検査、発注ファイル)
   examples/       Makefile のひな形と、4 層 DC-DC・2 層電極基板の設定の見本
+.claude-plugin/   Claude Code のプラグイン定義とマーケットプレイス
+.codex-plugin/    Codex のプラグイン定義
+.agents/plugins/  Codex のマーケットプレイス
 ```
 
 ## ライセンス

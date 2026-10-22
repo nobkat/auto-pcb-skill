@@ -23,8 +23,12 @@
 # 初回だけ `ato auth login` が要る (対話式)。
 
 # スキルの場所 (SKILL.md のあるディレクトリ)。プラグインとして入れたなら
-# ~/.claude/plugins/ の下になる。Claude が写すときは自分の読み込み元を書く
-SKILL      ?= $(HOME)/.claude/skills/pcb-pipeline
+# ~/.claude/plugins/ や ~/.codex/plugins/ の下になる。エージェントが写すときは
+# 自分の読み込み元の絶対パスを書く。書かなければ既定の置き場所を順に探す
+SKILL      ?= $(firstword $(wildcard $(HOME)/.claude/skills/pcb-pipeline $(HOME)/.agents/skills/pcb-pipeline))
+ifeq ($(SKILL),)
+  $(error SKILL に pcb-pipeline の SKILL.md があるディレクトリを指定してください)
+endif
 S          := $(SKILL)/scripts
 
 ATO        ?= $(HOME)/.local/bin/ato

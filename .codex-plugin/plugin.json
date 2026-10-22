@@ -1,0 +1,21 @@
+{
+  "name": "pcb-pipeline",
+  "version": "2.0.0",
+  "description": "Design a PCB end to end: atopile circuit, KiCad layout, Freerouting autorouting, DRC, gerbers, BOM and pick-and-place for fabs such as JLCPCB.",
+  "author": { "name": "Noboru Katayama" },
+  "repository": "https://github.com/nobkat/auto-pcb-skill",
+  "license": "MIT",
+  "keywords": ["pcb", "kicad", "atopile", "freerouting", "jlcpcb", "electronics"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "PCB Pipeline",
+    "shortDescription": "Design a PCB from atopile to fab-ready files",
+    "longDescription": "Takes a board from an atopile circuit through KiCad placement, Freerouting autorouting and DRC to gerbers, BOM and pick-and-place files for fabs such as JLCPCB. Works for any copper layer count.",
+    "developerName": "Noboru Katayama",
+    "category": "Engineering",
+    "websiteURL": "https://github.com/nobkat/auto-pcb-skill",
+    "defaultPrompt": [
+      "USB-C 入力で 3.3V を作る 2 層基板を JLCPCB 向けに作って"
+    ]
+  }
+}

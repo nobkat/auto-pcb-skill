@@ -1,0 +1,20 @@
+{
+  "name": "auto-pcb-skill",
+  "interface": {
+    "displayName": "auto-pcb-skill"
+  },
+  "plugins": [
+    {
+      "name": "pcb-pipeline",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Engineering"
+    }
+  ]
+}

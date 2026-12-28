@@ -2,7 +2,7 @@
 name: pcb-pipeline
 description: Design a printed circuit board end to end - circuit description (atopile .ato), part selection, placement, KiCad layout, Freerouting autorouting, DRC, gerbers, BOM and pick-and-place for a PCB fab such as JLCPCB. Works for any copper layer count. Use when asked to design, lay out, route, check or order a circuit board, when working with .ato / .kicad_pcb / .dsn / .ses files, when running ato build / freerouting / kicad-cli, or when preparing manufacturing and assembly files.
 metadata:
-  version: "2.1.0"
+  version: "2.2.0"
 ---
 
 # 回路から基板を作る
@@ -13,6 +13,15 @@ KiCad に任せて、製造業者への発注ファイルまで持っていく�
 
 このパイプラインは道具どうしの相性が悪い箇所が多い。**知らずに踏むと必ず時間を
 失う落とし穴**を先に読むこと。
+
+**最初に読むのは、この SKILL.md と次の 2 つだけでよい**。`scripts/` の中身は読まずに始める。
+
+1. `references/scripts.md` — どの make の段がどのスクリプトを動かし、何を読み書きするか
+2. 自分の基板に近い `finish.py` の見本 (下の「基板ごとに書くもの」の表) と
+   `references/finish-config.md` の表
+
+ほかの `references/` は、その工程に入ったとき、またはそこで詰まったときに読む。
+スクリプトの中は、止まったときに出た名前の先頭の説明だけを読む。
 
 ## 向く基板と向かない基板
 
@@ -78,7 +87,7 @@ KiCad に任せて、製造業者への発注ファイルまで持っていく�
 | ファイル | 中身 | 見本 |
 | --- | --- | --- |
 | `board/placement_<build>.txt` | 部品の座標。インスタンス名で書く | `references/finish-config.md` |
-| `board/finish.py` | 層数、内層の面、取付穴、配線前の銅、固定配線、禁止領域、ファンアウト、ベタ、ステッチング | `examples/dcdc-4layer/finish.py` (4 層), `examples/electrode-2layer/finish.py` (2 層・特殊な銅) |
+| `board/finish.py` | 層数、内層の面、取付穴、配線前の銅、固定配線、禁止領域、ファンアウト、ベタ、ステッチング | `examples/dcdc-4layer/finish.py` (4 層・内層 2 枚とも GND), `examples/split-inner-4layer/finish.py` (4 層・内層の片方を電源の面と信号で半分ずつ), `examples/electrode-2layer/finish.py` (2 層・特殊な銅) |
 | 回路図スクリプト (任意) | 記号の配置。接続はネット表と照合される | `examples/dcdc-4layer/draw_schematic.py` |
 
 `finish.py` は Python の設定ファイルで、表で書けない形は `pre_hook` / `post_hook`
@@ -166,6 +175,7 @@ IC ならパッド間は 0.22mm。これを超えるとそのピンから線が�
 
 詳細は `references/` に分けてある。
 
+- `references/scripts.md` — スクリプトごとに何を読み何を書くか、`make routed` の中の順番と止まり方
 - `references/finish-config.md` — `board/finish.py` に書けるものと、配置表の書き方
 - `references/design-rules.md` — ネットクラス、線幅、Freerouting への伝わり方
 - `references/atopile.md` — 構文、トレイト、部品選定、再生成の規則

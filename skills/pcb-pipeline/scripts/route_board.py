@@ -7,7 +7,9 @@ grid router on what is left, keeping everything that is already good.
               hole or edge problems among the fixed copper stop here: the router would give
               up on them silently (drc_gate.py --pre)
   2. route    unroute, DSN, Freerouting (route.py), SES, post CMD, DRC. The SES is deleted
-              before every run and never imported when Freerouting wrote none.
+              before every run and never imported when Freerouting wrote none. From the
+              second run on, pre CMD runs again first: post took the routing-only keepouts
+              off, and without them the DSN would let tracks onto the pours.
               Freerouting runs again only while more than ROUTE_RETRY_ABOVE (20) connections
               are left, the left nets changed since the previous run, and ROUTE_TRIES (2) allows
   3. grid     on the best Freerouting result: board_dump, grid_route, apply_routes, DRC, for
@@ -16,7 +18,9 @@ grid router on what is left, keeping everything that is already good.
   4. finish   post CMD once more (pours and stitching around the new tracks), final DRC
 
 Violations are told apart (drc_gate.py). Those that touch copper the router drew (unlocked)
-are cleared by ripping that net up and letting the grid router draw it again. Any other
+are cleared by ripping that net up and letting the grid router draw it again. Nets with a
+zone are never ripped (their stitching would go too), so when every net in those violations
+has a zone, the run stops at once and names them instead of repeating the same DRC. Any other
 violation stops the run with its types listed: rerouting cannot fix the placement, the fixed
 copper or the rules. When connections are still left at the end, unrouted_report.py writes
 out/unrouted.json and prints where each one is and what is in the way.
@@ -120,16 +124,18 @@ class Run:
               + (f", other violations {r['design_violations']}" if r["design_violations"] else ""))
         return r
 
-    def rip(self, nets):
+    def rip(self, nets) -> set:
         """Take the router's copper of these nets off, so the grid router draws them again.
-        Nets with a zone (GND and the like) are left alone: their stitching would go too."""
+        Nets with a zone (GND and the like) are left alone: their stitching would go too.
+        Returns the nets that were ripped."""
         with open(self.path("board.json")) as f:
             nets = set(nets) - {z["net"] for z in json.load(f)["zones"]}
         if not nets:
-            return
+            return set()
         with open(self.path("rip.json"), "w") as f:
             json.dump({"routes": [], "ripped": sorted(nets)}, f)
         self.py("rip " + ",".join(sorted(nets))[:60], "apply_routes.py", self.pcb, self.path("rip.json"))
+        return nets
 
     def save(self):
         with open(self.path("route_board.json"), "w") as f:
@@ -148,6 +154,20 @@ class Run:
 
 def router_nets(r) -> set:
     return {n for v in r["router_violations"] for n in v["nets"]}
+
+
+def rip_or_stop(run, r) -> bool:
+    """Rip the nets of the router's violations. False when there was nothing to rip: every net
+    in them has a zone, so rerouting cannot clear them and the same DRC would come back."""
+    if run.rip(router_nets(r)):
+        return True
+    kinds = sorted({v.get("type", "?") for v in r["router_violations"]})
+    nets = sorted(router_nets(r))
+    print(f"stop: {len(r['router_violations'])} violation(s) ({', '.join(kinds)}) are only between nets "
+          f"with a zone ({', '.join(nets)}). Rip-up leaves zone nets alone, so rerouting cannot clear "
+          "them. Look at what post adds on those nets (stitching vias, pours) and at the zones in "
+          "out/drc.json")
+    return False
 
 
 def main() -> int:
@@ -179,6 +199,8 @@ def flow(run, a, tries, retry_above, rounds) -> int:
     pro = os.path.splitext(run.pcb)[0] + ".kicad_pro"
     best, last = None, None
     for i in range(1, tries + 1):
+        if i > 1:
+            run.user("pre", a.pre)   # post took the routing-only keepouts off; the DSN needs them
         run.py("unroute", "unroute.py", run.pcb)
         dsn = run.path("board.dsn")
         run.py("DSN", "export_dsn.py", run.pcb, dsn)
@@ -201,7 +223,8 @@ def flow(run, a, tries, retry_above, rounds) -> int:
             print(f"stop: violations rerouting does not fix: {r['design_violations']} (out/drc.json)")
             return 5
         if r["router_violations"]:
-            run.rip(router_nets(r))
+            if not rip_or_stop(run, r):
+                return 5
             r = run.drc("DRC after rip-up", stage="freerouting-rip")
         shutil.copy(run.pcb, run.path(f"freerouting_{i}.kicad_pcb"))
         shutil.copy(run.path("drc.json"), run.path(f"freerouting_{i}.drc.json"))
@@ -231,7 +254,8 @@ def flow(run, a, tries, retry_above, rounds) -> int:
             print(f"stop: violations rerouting does not fix: {r['design_violations']}")
             return 5
         if r["router_violations"]:
-            run.rip(router_nets(r))
+            if not rip_or_stop(run, r):
+                return 5
             r = run.drc("DRC after rip-up", stage="grid-rip")
             continue
         before = r["unconnected"]

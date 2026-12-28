@@ -1,40 +1,50 @@
 # Freerouting で自動配線する
 
-## 版と Java
+## 版と入れ方
 
-2.4 系は Java 25 でないと起動しない。`UnsupportedClassVersionError` が出たら
-これ。Java 21 で動かすなら 2.1.0 を使う。
-
-```sh
-curl -sL -o ~/tools/freerouting-2.1.0.jar \
-  https://github.com/freerouting/freerouting/releases/download/v2.1.0/freerouting-2.1.0.jar
-```
-
-## ヘッドレスにする方法は 1 つだけ
-
-コマンドラインオプションに GUI の切り替えは無い。**作業ディレクトリの
-`freerouting.json` で `gui.enabled` を false にする**のが唯一の方法。
-指定しないとウィンドウが開いて、そのまま返ってこない。
-
-```json
-{ "gui": { "enabled": false }, "profile": { "email": "", "id": "" } }
-```
-
-一時ディレクトリにこの設定を置き、そこを作業ディレクトリにして起動する。
+標準は **Freerouting 2.6 の CLI** (`freerouting-cli`)。Java を同梱したネイティブの
+実行ファイルで、入っている Java の版を問わない。jar 版 (2.4 以降) は Java 25 が要る。
+公式リリースから取り、同じリリースのチェックサムと照合してから置く。
 
 ```sh
-java -Djava.awt.headless=true -jar freerouting.jar -de in.dsn -do out.ses -mp 30
+V=2.6.0; A=macos-arm64          # linux-x64, linux-arm64, macos-x64, windows-x64
+mkdir -p ~/tools && cd ~/tools
+gh release download v$V -R freerouting/freerouting \
+  -p "freerouting-cli-$V-$A.tar.gz" -p "freerouting-cli-$V-checksums.txt"
+grep "freerouting-cli-$V-$A.tar.gz" freerouting-cli-$V-checksums.txt | shasum -a 256 -c
+tar -xzf freerouting-cli-$V-$A.tar.gz       # -> ~/tools/freerouting-cli
 ```
 
-主なオプションは `-de` 入力、`-do` 出力、`-mp` 最大パス数、`-mt` スレッド数、
-`-dr` デザインルール。終了時に配線長、ビア数、クリアランス違反数を JSON で出す。
+2.1.0 の jar (Java 21 で動く) も `FREEROUTING=~/tools/freerouting-2.1.0.jar` で使える。
+ただし後述のとおりパス数も時間も止まらず、完走しないと SES を書かない。比べるため以外には
+使わない。
 
-**クリアランス違反だけ見ても足りない**。ルータは違反 0 のまま接続を諦める。
-`items.incomplete_count` と、各パスの `(N unrouted)` を見る。ここを見落とすと、
-KiCad の DRC まで気づかない。`scripts/check_route.py` が失敗させる。
+## route.py が決めていること
 
-ベタで完成させるつもりの GND は、ルータが 1 本残すことがある。その分だけ
-`ALLOW_UNROUTED` で許すが、**本当の判定は DRC の未接続 0** のほう。
+`scripts/route.py in.dsn out.ses [--board board.kicad_pro]` が Freerouting を 1 回流す。
+版の違いはここで吸収する。
+
+- **前の SES を先に消す**。ルータが SES を書かずに終わったとき、前の回の SES を
+  取り込んでしまわないため。SES が無ければ終了コード 1
+- **ヘッドレス**。`--gui.enabled=false` を渡す。指定しないとウィンドウが開いて返ってこない
+- **設定とログを一時ディレクトリに置く** (`--user_data_path`)。指定しないと 2.6 は
+  `~/Library/Application Support/freerouting` と `~/Library/Logs/freerouting` (macOS) に、
+  2.1.0 は `$TMPDIR/freerouting` に書く。利用状況の送信も切る
+  (`--usage_and_diagnostic_data.disable_analytics=true`)
+- **自分が起動したプロセスだけを止める**。Freerouting を別のプロセスグループで起動し、
+  終わったら、時間切れなら、中断されたら、そのグループを止める
+- **止めどき**。`ROUTE_TIMEOUT` (既定 5 分) で `--router.job_timeout` を、
+  `ROUTE_STALL_PASSES` (既定 10) で `--router.autorouter.stagnation_pass_limit` を渡す。
+  2.6 は時間切れでも SES を書いて終了コード 0 で終わる。改善が止まった後の別の戦略は
+  既定で切る (`ROUTE_FALLBACK=none`、次節)
+- **`--board` に `.kicad_pro` を渡す** (2.6)。DSN には載らない最小線幅、縁と穴の
+  クリアランスをルータが知る。渡さないと、KiCad の最小線幅より細く絞った線
+  (`track_width`) や、縁に寄りすぎたビア (`copper_edge_clearance`) が DRC に出る
+- 結果を `out/route.json` (所要時間、終わり方、パス数、ルータの数えた未配線) に、
+  ログを `out/router.log` に残す
+
+**ルータの数字では合否を決めない**。ルータは違反 0 のまま接続を諦めるし、ベタと内層の面で
+完結する接続も未配線に数える。本当の判定は KiCad の DRC の未接続 0。
 
 ## 引き直す前に剥がす
 
@@ -94,29 +104,80 @@ KiCad はゾーンを DSN に `(plane <ネット> (polygon ...))` として書�
 - 部品が原点に重なっている。`ato build` の直後は全部 (0,0) にいる。
   配置してから DSN を出す。
 
-## Freerouting 2.1.0 の実際の振る舞い
+## Freerouting 2.6 の振る舞い
 
-**パス数の上限は効かない**。`-mp` も `freerouting.json` の `router.max_passes` /
-`job_timeout` も無視され、未配線が 0 になるまで回り続ける。**SES は正常終了した
-ときにしか書かれない**。`timeout` で止めても SIGINT を送っても出てこない。
-`route.sh` は外から `timeout` で包み、ログを `out/router.log` に残す。
+**改善が止まっても、時間いっぱいまで回ることがある**。`stagnation_pass_limit` で
+最初の段は止まるが、未配線や新しい違反が残っていると、別の戦略 (`fallback_strategies`)
+を順に試し、`job_timeout` まで使い切る。最後は「新しい違反 0」の結果を選ぶので、
+途中で未配線 0 に届いても、違反が 1 つ残った結果は捨てて、未配線が数本残った結果を返す。
+残りは格子ルータが引く (次節) ので、`route.py` は `fallback_strategies=none` と
+`residual_repair_max_open=0` を渡して、最初の段で止める。戻すには `ROUTE_FALLBACK=default`。
 
-**未配線が一定数で止まったら、構造的に引けない所がある**。パスを増やしても減らない。
-ログは本数しか言わないので、次の順で特定する。
+**配線の前に SMD ピンのファンアウトを自分でする**。面のネットのピンに逃げのビアを打つ。
+pre で打ったファンアウト (ロックした線とビア) には触らない。
 
-1. 配線前に DRC を回す。部品の重なりや、固定配線とパッドの間隔不足はここで出る。
-   ルータはこれを黙って「引けない」にする
-2. SES が出たら取り込み、ベタを塗って DRC の未接続を見る
-3. SES が出ないなら、DSN の `(network` からネットを間引いて短時間回し、
-   未配線数の変化で絞り込む
+**固定配線はそのまま残る**。ロックした線は DSN で `(type fix)` になり、ルータは触らない。
+SES には入らないが、取り込んでも消えない。
 
-**信号層のベタは他ネットの障害物にならない**。KiCad はゾーンを
-`(plane ...)` として出すが、ルータは平気でその上に他のネットを通す
-(電源のベタを信号が横切って二つに割る)。配線の間だけ、ベタの輪郭に
-配線・ビア禁止の禁止領域を置き、SES を取り込んだら外す。
+**読み込んだ時点の違反を数えて報告する** (`pre-existing clearance violations`)。
+固定配線どうしの違反で、ルータには直せない。配線前の DRC で同じものが出る。
 
-**F.Cu の禁止領域の下を B.Cu で通した配線は SES から落ちる**。ルータは引けたと
-思っているのに、SES には長さ 0 の点しか残らない。禁止領域で層を追いやらない。
+## 残りだけを格子ルータで引く
+
+Freerouting をもう一度最初から流すと、引けていた線まで捨てて数分を失う。数本だけ残った
+ときは、引けた線を残したまま、残った接続だけを `scripts/grid_route.py` が引く。
+
+- 入力は `board_dump.py` が書く基板の JSON と、DRC の JSON。未接続の 2 点が属する銅の
+  塊どうしを、格子上の A* で結ぶ
+- 線幅、クリアランス、ビアの径と穴はネットクラスから、使える層 (電源層は使わない)、
+  縁のクリアランス、禁止領域は基板から読む。基板ごとの数値は持たない
+- 固定配線、パッド、禁止領域、ほかのネットのゾーンは越えない。ルータの引いた線は
+  高いコストで越えられ、越えたネットは剥がして次の回に引き直す。何度も剥がされた
+  ネットほど剥がしにくくする。ゾーンを持つネット (GND など) は剥がさない
+- numpy が要る。KiCad 同梱の Python には入れず、`uv run --with numpy python3` で動かす
+- 結果は `apply_routes.py` が基板に足して、ゾーンを塗り直す。ロックはしない
+
+## やり直しの決まり
+
+`scripts/route_board.py` (`make routed`) がこの順で回す。
+
+1. pre と配線前の DRC。固定物どうしのクリアランス、短絡、マスクのブリッジ、穴と縁の
+   違反があれば、種類を出して止まる。ルータはこれを黙って「引けない」にする
+2. Freerouting、SES の取り込み、post、DRC。もう一度 Freerouting から流すのは、未接続が
+   `ROUTE_RETRY_ABOVE` (既定 20) より多く、前の回と残ったネットが違い、`ROUTE_TRIES`
+   (既定 2) に余りがあるときだけ
+3. 一番よかった結果に格子ルータを回し、DRC を繰り返す。2 回続けて未接続が減らなければ止める
+4. post をもう一度 (新しい線を避けてベタとステッチング)、最後の DRC
+
+DRC の違反は分けて扱う (`scripts/drc_gate.py`)。ルータの引いた線 (ロックしていない線とビア)
+が絡む違反は、そのネットを剥がして格子ルータに引き直させる。それ以外の違反は配線をやり直しても
+直らないので、種類を出して止まる。各段の時間は `out/route_board.json` に残る。
+
+## 引けない場所を調べる
+
+未接続が残って止まったら、`out/unrouted.json` (`scripts/unrouted_report.py`、
+`make unrouted` で今の基板についても出せる) を読む。接続ごとに次を出す。
+
+- ネットとクラス、両端の部品とピン、座標、層
+- 両端を結ぶ直線の近くにある、ほかのネットの銅と禁止領域。層ごとに近い順。
+  固定物か、ルータの線か
+- 両端から 8 方向のうち、固定物だけを見て線が出せる方向の数
+- 見立て。`enclosed` は、端が固定物に囲まれてどの層にも出られない。配置、ネットクラス、
+  固定の逃げ線を変えないと引けない。`congested` は、塞いでいるのが主にルータの線で、
+  剥がして引き直せば通る見込みがある。直線と固定物だけで見た目安なので、塞いでいる
+  ものの一覧も読む
+
+**未配線が一定数で止まるなら、構造的に引けない所がある**。配線前に DRC を回し、
+部品の重なりや固定配線とパッドの間隔不足を先に潰す。
+
+## Freerouting に共通の癖
+
+**信号層のベタは他ネットの障害物にならない**。KiCad はゾーンを `(plane ...)` として出すが、
+ルータは平気でその上に他のネットを通す (電源のベタを信号が横切って二つに割る)。
+配線の間だけ、ベタの輪郭に配線・ビア禁止の禁止領域を置き、SES を取り込んだら外す。
+
+**F.Cu の禁止領域の下を B.Cu で通した配線は SES から落ちる** (2.1.0 で確認)。
+ルータは引けたと思っているのに、SES には長さ 0 の点しか残らない。禁止領域で層を追いやらない。
 裏へ回したい線は、上下にビアを置いた B.Cu の固定配線にして渡す。
 
 **信号層のベタから、ベタの外のパッドへは引かない**。分圧抵抗やレギュレータ入力など、
@@ -133,26 +194,19 @@ KiCad はゾーンを DSN に `(plane <ネット> (polygon ...))` として書�
 - 同じネットの穴どうしの間隔を見ないので、GND ビアを固定ビアや端子の穴の
   すぐ隣に打つ。穴間隔を割るルータのビアは消す (内層の GND 面に繋がるので影響しない)
 
-**基板の縁のクリアランスを知らない**。DRC の縁クリアランスに掛かる。
-配線の間だけ、縁に幅 0.6mm ほどの禁止領域を置く。
+**基板の縁のクリアランスを DSN からは知らない**。2.6 は `.kicad_pro` を渡せば読む。
+2.1.0 では、配線の間だけ縁に幅 0.6mm ほどの禁止領域を置く (`EDGE_KEEPOUT`)。
 
-**毎回結果が違い、まれに数本残す**。ベタと内層面で完結する GND 接続も
-「未配線」に数えるので、ルータの数字では合否を決めない。DRC の未接続 0 で判定し、
-駄目なら pre からやり直すループを Makefile に書く (3 回で足りる)。
+禁止領域の出し入れと掃除の実装は `scripts/finish_board.py` の `pre()` と `clear()`。
 
-**所要時間**は、100 部品・4 層で 1 回 5〜9 分。
+## Freerouting 2.1.0 の振る舞い
 
-禁止領域の出し入れと掃除の実装は `scripts/finish_board.py` の
-`pre()` と `clear()`。やり直しのループはこう書く。
-
-```make
-ROUTE_TRIES ?= 3
-routed:
-	@for i in $$(seq 1 $(ROUTE_TRIES)); do \
-		$(MAKE) pre unroute dsn && ($(MAKE) route || true) && \
-		$(MAKE) ses post && $(MAKE) drc && exit 0; \
-	done; exit 1
-```
+比べるために残す。**パス数の上限は効かない**。`-mp` も `router.max_passes` /
+`job_timeout` も無視され、未配線が 0 になるまで回り続ける。**SES は正常終了した
+ときにしか書かれない**。止めると何も残らない。`route.py` は未配線の数が
+`ROUTE_STALL_PASSES` パス減らなければ止めるが、そのときも SES は無い。
+起動すると `-do` の既存のファイルを消す。前の SES が残るのは、ルータが起動しなかった
+とき (jar が無い、Java の版が合わない) で、`route.py` は起動の前に自分で消す。
 
 ## ネットクラスとピンの間隔
 

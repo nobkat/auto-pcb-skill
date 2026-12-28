@@ -1,39 +1,14 @@
 #!/usr/bin/env bash
-# Autoroute a Specctra DSN with Freerouting, headless, and write a SES session file.
+# Older entry point, kept for board Makefiles that still call it. Routes with route.py, then
+# fails when the router left more than ALLOW_UNROUTED connections (the DRC is the real gate).
 #   scripts/route.sh in.dsn out.ses [max_passes]
-# Freerouting only goes headless via a freerouting.json next to the working directory,
-# so we run it inside a scratch dir that holds that config.
 set -euo pipefail
-
-DSN="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
-SES_DIR="$(cd "$(dirname "$2")" && pwd)"
-SES="$SES_DIR/$(basename "$2")"
-PASSES="${3:-20}"
-JAR="${FREEROUTING_JAR:-$HOME/tools/freerouting-2.1.0.jar}"
-
-[ -f "$JAR" ] || { echo "Freerouting jar not found: $JAR (set FREEROUTING_JAR)" >&2; exit 1; }
-
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-# -mp だけでは 2.1.0 はパス数を止めない。router.max_passes と job_timeout で縛る
-cat > "$WORK/freerouting.json" <<JSON
-{
-  "gui": { "enabled": false },
-  "feature_flags": { "logging": true },
-  "profile": { "email": "", "id": "" },
-  "router": {
-    "max_passes": $PASSES,
-    "job_timeout": "${ROUTE_TIMEOUT:-00:08:00}",
-    "optimizer": { "enabled": ${ROUTE_OPTIMIZE:-false} }
-  }
-}
-JSON
-
 HERE="$(cd "$(dirname "$0")" && pwd)"
-( cd "$WORK" && java -Djava.awt.headless=true -jar "$JAR" \
-    -de "$DSN" -do "$SES" -mp "$PASSES" ) > "$SES_DIR/router.log" 2>&1 || true
-cp "$SES_DIR/router.log" "$WORK/router.log"
-
-[ -s "$SES" ] || { echo "Freerouting produced no session file" >&2; exit 1; }
-python3 "$HERE/check_route.py" "$WORK/router.log"
-echo "wrote $SES"
+python3 "$HERE/route.py" "$1" "$2" --passes "${3:-100}"
+python3 - "$(dirname "$2")/route.json" <<'PY'
+import json, os, sys
+s = json.load(open(sys.argv[1]))
+left, allowed = s.get("unrouted") or 0, int(os.environ.get("ALLOW_UNROUTED", "0"))
+if left > allowed:
+    sys.exit(f"{left} connection(s) left unrouted (ALLOW_UNROUTED={allowed})")
+PY

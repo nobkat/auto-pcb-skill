@@ -63,6 +63,47 @@ ln -s "$PWD/auto-pcb-skill/skills/pcb-pipeline" ~/.claude/skills/pcb-pipeline   
 ln -s "$PWD/auto-pcb-skill/skills/pcb-pipeline" ~/.agents/skills/pcb-pipeline   # Codex
 ```
 
+## 更新
+
+今の版は [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json) の `version` です。
+
+### Claude Code
+
+このマーケットプレイスは、既定では自動で更新されません。ターミナルで:
+
+```sh
+claude plugin marketplace update auto-pcb-skill   # 一覧を取り直す (これだけでは入っている版は変わらない)
+claude plugin update pcb-pipeline@auto-pcb-skill  # 入っている版を新しくする
+claude plugin list                                # pcb-pipeline の Version を見る
+```
+
+開いているセッションには、`/reload-plugins` か Claude Code の再起動で反映されます。
+セッションの中では `/plugin` の Marketplaces タブから同じ更新ができ、そこで
+`auto-pcb-skill` の自動更新をオンにすると、以後はセッション中に自動で更新されます。
+
+### Codex
+
+自動で更新されるとは、公式の説明に書かれていません。手で取り直します。
+
+```sh
+codex plugin marketplace upgrade auto-pcb-skill   # 入れたプラグインも新しい版になる
+codex plugin list                                 # pcb-pipeline の VERSION を見る
+```
+
+新しいセッションから使われます。Codex デスクトップでは、`codex` の代わりにアプリ同梱の
+CLI (`/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`) で同じコマンドを打ち、
+アプリを再起動します。
+
+### プラグインを使わずに入れた場合
+
+```sh
+git -C auto-pcb-skill pull
+grep '"version"' auto-pcb-skill/.claude-plugin/plugin.json
+```
+
+シンボリックリンクなので、置き直しは要りません。Claude Code は開いているセッションでも変更を
+読み直します (出てこなければ `/reload-skills`)。Codex は出てこなければ再起動します。
+
 ## 道具の準備
 
 macOS と Linux で動きます。
@@ -140,6 +181,11 @@ uv run --with numpy python3 -m unittest discover -s tests
 
 `tests/test_stitch_kicad.py` は KiCad で小さな基板を作って DRC まで流す。`KICAD_PYTHON`
 (pcbnew を読める python) と `KICAD_CLI` を指定したときだけ動き、無ければ飛ばす。
+
+## 公開するとき
+
+Claude Code は `version` が変わらないと更新を届けないので、main に入れるたびに
+`.claude-plugin/plugin.json` と `.codex-plugin/plugin.json` の `version` を同じ番号に上げる。
 
 ## ライセンス
 

@@ -7,8 +7,11 @@
 
 ```
 ato build → dedupe_uuids → 配置 → pre → 配線前 DRC → unroute → DSN → 配線
-          → SES → post → DRC (未接続 0 まで pre からやり直す) → ガーバー
+          → SES → post → DRC → 残りを格子ルータ → post → DRC → ガーバー
 ```
+
+配線前 DRC から最後の DRC までは `make routed` (`scripts/route_board.py`) が回す。
+決まりは `references/routing.md` の「やり直しの決まり」。
 
 pre と post の中身は次のとおり。どちらも「前回足したものを消して足し直す」形にして、
 何度流してもよいようにする。
@@ -70,13 +73,14 @@ pre と post の中身は次のとおり。どちらも「前回足したもの�
 
 ## 配線前に DRC を回す
 
-配線は 1 回 5〜9 分かかる。その前に DRC を回し、次の種類だけを見る
+配線は 1 回数分かかる。その前に DRC を回し、次の種類だけを見る
 (禁止領域の中の固定配線や、未配線のビアは配線前なので無視してよい)。
 
 - `clearance`, `shorting_items`, `solder_mask_bridge`: 部品の重なり、固定配線やビアの位置ずれ
 - 自分の部品のパッド同士の `clearance`: ネットクラスがピン間隔より大きい
 
 これが 0 でないまま配線すると、ルータは黙ってその接続を諦める。
+`make routed` はこの種類が 1 つでもあれば配線せずに止まる (`scripts/drc_gate.py --pre`)。
 
 ## 仕上げの確認
 

@@ -5,7 +5,7 @@
 
 - 回路と部品選定: [atopile](https://atopile.io) 0.15.8
 - 配置・DRC・ガーバー: [KiCad](https://www.kicad.org) 10
-- 自動配線: [Freerouting](https://github.com/freerouting/freerouting) 2.1.0
+- 自動配線: [Freerouting](https://github.com/freerouting/freerouting) 2.6 の CLI。残った接続はスキルの格子ルータが引く
 - 発注ファイル: ガーバー zip、BOM、実装座標 (JLCPCB の書式。ほかの業者は書式を足す)
 
 2 層・4 層など層数を問いません。電源、アナログ、マイコン周り、センサ向けです。
@@ -69,14 +69,20 @@ macOS と Linux で動きます。
 
 ```sh
 uv tool install "atopile==0.15.8"
-mkdir -p ~/tools
-curl -sL -o ~/tools/freerouting-2.1.0.jar \
-  https://github.com/freerouting/freerouting/releases/download/v2.1.0/freerouting-2.1.0.jar
 ato auth login   # ブラウザが開く。部品選定に必要
+
+# Freerouting の CLI (Java は要らない)。A は linux-x64, linux-arm64, macos-x64 なども
+V=2.6.0; A=macos-arm64
+mkdir -p ~/tools && cd ~/tools
+gh release download v$V -R freerouting/freerouting \
+  -p "freerouting-cli-$V-$A.tar.gz" -p "freerouting-cli-$V-checksums.txt"
+grep "freerouting-cli-$V-$A.tar.gz" freerouting-cli-$V-checksums.txt | shasum -a 256 -c
+tar -xzf freerouting-cli-$V-$A.tar.gz
 ```
 
-ほかに KiCad 10 と Java 21 以上が要ります。既定と違う場所にあるときは環境変数
-`KICAD_APP`, `KICAD_PYTHON`, `KICAD_FOOTPRINT_DIR`, `FREEROUTING_JAR` で指定します。
+ほかに KiCad 10 と [uv](https://docs.astral.sh/uv/) (格子ルータが numpy を使う) が要ります。
+既定と違う場所にあるときは環境変数 `KICAD_APP`, `KICAD_PYTHON`, `KICAD_FOOTPRINT_DIR`,
+`FREEROUTING` で指定します。
 
 ## 使い方
 
@@ -117,11 +123,19 @@ out/                          ガーバー、BOM、実装座標
 skills/pcb-pipeline/
   SKILL.md        手順と落とし穴 (エージェントが読む)
   references/     道具ごとの癖、多層基板、回路の種類ごとの知見、製造業者ごとの知見
-  scripts/        基板に依存しない処理 (配置、DSN/SES、仕上げ、検査、発注ファイル)
+  scripts/        基板に依存しない処理 (配置、DSN/SES、配線、仕上げ、検査、発注ファイル)
+  tests/          配線まわりの判定のテスト (pcbnew なしで動く)
   examples/       Makefile のひな形と、4 層 DC-DC・2 層電極基板の設定の見本
 .claude-plugin/   Claude Code のプラグイン定義とマーケットプレイス
 .codex-plugin/    Codex のプラグイン定義
 .agents/plugins/  Codex のマーケットプレイス
+```
+
+## テスト
+
+```sh
+cd skills/pcb-pipeline
+uv run --with numpy python3 -m unittest discover -s tests
 ```
 
 ## ライセンス

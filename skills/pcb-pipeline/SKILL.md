@@ -2,7 +2,7 @@
 name: pcb-pipeline
 description: Design a printed circuit board end to end - circuit description (atopile .ato), part selection, placement, KiCad layout, Freerouting autorouting, DRC, gerbers, BOM and pick-and-place for a PCB fab such as JLCPCB. Works for any copper layer count. Use when asked to design, lay out, route, check or order a circuit board, when working with .ato / .kicad_pcb / .dsn / .ses files, when running ato build / freerouting / kicad-cli, or when preparing manufacturing and assembly files.
 metadata:
-  version: "2.0.0"
+  version: "2.1.0"
 ---
 
 # 回路から基板を作る
@@ -35,7 +35,7 @@ KiCad に任せて、製造業者への発注ファイルまで持っていく�
 ```
 前段 (回路と部品)     ato build → 部品と BOM の確認
 配置と配線 (KiCad)    配置 → pre → 配線前 DRC → 剥がす → DSN → Freerouting → SES → post
-                     → 部品番号 → DRC
+                     → DRC → 残りを格子ルータ → 部品番号 → DRC
 製造 (業者ごと)       製造能力の確認 → ガーバー → BOM と実装座標 → 発注前の確認
 ```
 
@@ -61,6 +61,9 @@ KiCad に任せて、製造業者への発注ファイルまで持っていく�
 - **部品番号はベタの後**。配線とベタには触らず、シルクだけを動かす。
 - **DRC は必ず最後**。`--exit-code-violations` を付けて、違反で止まるようにする。
   ルータのクリアランス違反 0 は配線完了を意味しない。未接続 0 で初めて完了。
+- **配線は `make routed` に任せる**。Freerouting の後、残った接続だけを格子ルータで引き、
+  引けた線は捨てない。引けなければ、残った接続の場所と塞いでいるものを
+  `out/unrouted.json` に出して止まる。→ `references/routing.md`
 
 `examples/Makefile` が全体を繋いだひな形。プロジェクトの直下に写して、
 `SKILL ?=` にこの SKILL.md があるディレクトリの絶対パスを書き、`FAB` を合わせる。
@@ -89,7 +92,8 @@ KiCad に任せて、製造業者への発注ファイルまで持っていく�
 | 前段 | 回路記述・部品選定 | atopile 0.15.8 | CLI 最終版。0.16 以降はウェブアプリで、この版は今後更新されない |
 | 配置と配線 | 基板・DRC・ガーバー | KiCad 10 | `kicad-cli` に DSN 書き出しは無い |
 | 配置と配線 | DSN / SES、基板の編集 | KiCad 同梱 Python の `pcbnew` | macOS は Python 3.9。新しい構文は使えない |
-| 配置と配線 | 自動配線 | Freerouting 2.1.0 | 2.4 は Java 25 必須 |
+| 配置と配線 | 自動配線 | Freerouting 2.6 の CLI | Java 不要。jar 版は Java 25 必須。2.1.0 の jar も使える |
+| 配置と配線 | 残りの配線 | `scripts/grid_route.py` | numpy が要る。`uv run --with numpy` で動かす |
 
 macOS と Linux で動く。場所が既定と違えば環境変数で差し替える。
 
@@ -98,14 +102,16 @@ macOS と Linux で動く。場所が既定と違えば環境変数で差し替�
 | `KICAD_PYTHON` | macOS は KiCad.app 同梱、Linux は `import pcbnew` できる python3 |
 | `KICAD_APP` | `/Applications/KiCad/KiCad.app` (macOS) |
 | `KICAD_FOOTPRINT_DIR` | KiCad.app 内、`/usr/share/kicad/footprints` など |
-| `FREEROUTING_JAR` | `~/tools/freerouting-2.1.0.jar` |
+| `FREEROUTING` | `~/tools/freerouting-cli`、無ければ `~/tools/freerouting-2.1.0.jar` |
+| `GRID_PYTHON` | numpy のある python3、無ければ `uv run --with numpy python3` |
 
 ```sh
 uv tool install "atopile==0.15.8"
-curl -sL -o ~/tools/freerouting-2.1.0.jar \
-  https://github.com/freerouting/freerouting/releases/download/v2.1.0/freerouting-2.1.0.jar
 ato auth login
 ```
+
+Freerouting は公式リリースの `freerouting-cli-<版>-<OS>.tar.gz` をチェックサムと
+照合して `~/tools/` に展開する。手順は `references/routing.md`。
 
 `ato auth login` はブラウザが開く対話式で自動化できない。人に頼む。
 これを済ませるまで部品選定は `Sign-in required` で止まる。
@@ -146,9 +152,10 @@ ato auth login
 `scripts/pcbkit.py` の `Ctx` は編集前に数値を読んで控える作りになっている。
 フックを書くときもこれに従う。→ `references/pcbnew.md`
 
-**Freerouting のパス上限は効かず、SES は完走したときしか出ない**。未配線が一定数で
-止まったら構造的に引けない所がある。配線前に DRC を回して潰す。ほかにも、
-信号層のベタを障害物にしない、表の禁止領域の下の裏面配線を SES から落とす、
+**Freerouting は改善が止まっても時間いっぱい回り、最後は数本残すことがある**。
+もう一度最初から流さず、残りだけを格子ルータで引く (`make routed` がする)。
+未配線が一定数で止まったら構造的に引けない所がある。配線前に DRC を回して潰し、
+`out/unrouted.json` で場所を見る。ほかにも、信号層のベタを障害物にしない、
 重複片や行き止まりを残す、などの癖がある。post が掃除する。→ `references/routing.md`
 
 **ネットクラスのクリアランスを部品のピン間隔より大きくしない**。0.5mm ピッチの
@@ -163,7 +170,8 @@ IC ならパッド間は 0.22mm。これを超えるとそのピンから線が�
 - `references/design-rules.md` — ネットクラス、線幅、Freerouting への伝わり方
 - `references/atopile.md` — 構文、トレイト、部品選定、再生成の規則
 - `references/pcbnew.md` — SWIG の罠、API の癖、使える断片
-- `references/routing.md` — Freerouting のヘッドレス実行、配線前後の順序、2.1.0 の癖と掃除
+- `references/routing.md` — Freerouting の入れ方とヘッドレス実行、配線前後の順序、癖と掃除、
+  残りの格子配線、やり直しの決まり、引けない場所の調べ方
 - `references/multilayer.md` — 内層を面にする多層基板を完走させる手順
 - `references/circuits/` — 回路の種類ごとの配置と配線の知見
 - `references/fab/` — 製造業者に依らない確認事項と、業者ごとの知見 (JLCPCB)

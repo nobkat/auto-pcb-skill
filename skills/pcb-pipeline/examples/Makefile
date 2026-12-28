@@ -6,10 +6,12 @@
 #   make pre      層・取付穴・配線前の銅・固定配線・ファンアウト・禁止領域 (board/finish.py)
 #   make unroute  ロックしていない配線と、配線後のベタを剥がす
 #   make dsn      Specctra DSN を書き出す
-#   make route    Freerouting (ヘッドレス) -> .ses
+#   make route    Freerouting (ヘッドレス) -> .ses。前の .ses は先に消す
 #   make ses      .ses を取り込む
 #   make post     禁止領域を外し、ルータ出力を掃除し、ベタとステッチング (board/finish.py)
-#   make routed   pre から post + DRC まで。未接続が残れば ROUTE_TRIES 回までやり直す
+#   make routed   pre から DRC が通るまで (scripts/route_board.py)。Freerouting の後、
+#                 残りだけを格子ルータで引く。引けなければ out/unrouted.json に場所を出して止まる
+#   make unrouted いまの基板の DRC の未接続について、場所と塞いでいるものを出す
 #   make labels   シルクの部品番号を部品に隠れない位置に置き直す
 #   make drc      DRC (違反か未接続があれば失敗)
 #   make check    部品の重なりと 3D モデル・実装属性の検査
@@ -53,7 +55,7 @@ HAND_SOLDER ?=
 # 回路図を描くスクリプト (examples/dcdc-4layer/draw_schematic.py を見本に書く)。空なら描かない
 SCHEMATIC   ?=
 
-.PHONY: all routed build place pre post labels unroute dsn route ses drc check gerber fab docs fresh clean
+.PHONY: all routed build place pre post labels unroute dsn route ses drc unrouted check gerber fab docs fresh clean
 all: place routed labels drc gerber
 
 # KiCad 10 が書いた基板を atopile は読めないので、ato build の前に整える
@@ -86,22 +88,31 @@ unroute:
 dsn: | $(OUT)
 	$(KICAD_PY) $(S)/export_dsn.py $(PCB) $(DSN)
 
-# Freerouting は内層の面とベタで完結する接続も未配線に数える。本当の判定は DRC の未接続 0
-ALLOW_UNROUTED ?= 0
+# Freerouting 2.6 の CLI を ~/tools/freerouting-cli に置く。別の場所や 2.1.0 の jar は
+# FREEROUTING で指定する。時間の上限と、改善が止まったら終わるパス数は route.py が渡す
+PRO        := $(PCB:.kicad_pcb=.kicad_pro)
+export KICAD_PYTHON := $(KICAD_PY)
+export KICAD_CLI
+ROUTE_TIMEOUT ?= 00:05:00
+export ROUTE_TIMEOUT
 route: | $(OUT)
-	ALLOW_UNROUTED=$(ALLOW_UNROUTED) ROUTE_TIMEOUT=00:08:00 timeout 600 $(S)/route.sh $(DSN) $(SES) $(PASSES)
+	python3 $(S)/route.py $(DSN) $(SES) --passes $(PASSES) --board $(PRO)
 
 ses:
+	@[ -s $(SES) ] || { echo "no session file $(SES): run make route" >&2; exit 1; }
 	$(KICAD_PY) $(S)/import_ses.py $(PCB) $(SES)
 
-# Freerouting の結果は毎回違い、まれに数本を引き残す。DRC の未接続が 0 になるまで
-# pre からやり直す
-ROUTE_TRIES ?= 3
-routed:
-	@for i in $$(seq 1 $(ROUTE_TRIES)); do \
-		echo "=== routing attempt $$i"; \
-		$(MAKE) pre unroute dsn && ($(MAKE) route || true) && $(MAKE) ses post && $(MAKE) drc && exit 0; \
-	done; echo "still unconnected after $(ROUTE_TRIES) attempts" >&2; exit 1
+# pre、配線前 DRC、Freerouting、post、DRC。残りは格子ルータ。どこで止まったかと理由を出す。
+# 途中の記録は out/route_board.json、引けなかった接続は out/unrouted.json
+routed: | $(OUT)
+	python3 $(S)/route_board.py $(PCB) $(OUT) \
+		--pre '$(KICAD_PY) $(S)/finish_board.py {pcb} pre $(FINISH)' \
+		--post '$(KICAD_PY) $(S)/finish_board.py {pcb} post $(FINISH)'
+
+unrouted: | $(OUT)
+	-$(KICAD_CLI) pcb drc --severity-error --format json -o $(OUT)/drc.json $(PCB) >/dev/null
+	$(KICAD_PY) $(S)/board_dump.py $(PCB) $(OUT)/board.json
+	python3 $(S)/unrouted_report.py $(OUT)/drc.json $(OUT)/board.json $(OUT)/unrouted.json
 
 # 配線とベタには触らない。シルクと Fab だけ
 labels:

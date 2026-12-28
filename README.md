@@ -124,7 +124,7 @@ skills/pcb-pipeline/
   SKILL.md        手順と落とし穴 (エージェントが読む)
   references/     道具ごとの癖、多層基板、回路の種類ごとの知見、製造業者ごとの知見
   scripts/        基板に依存しない処理 (配置、DSN/SES、配線、仕上げ、検査、発注ファイル)
-  tests/          配線まわりの判定のテスト (pcbnew なしで動く)
+  tests/          配線まわりの判定のテスト (KiCad を使う 1 つを除き pcbnew なしで動く)
   examples/       Makefile のひな形と、4 層 DC-DC・2 層電極基板の設定の見本
 .claude-plugin/   Claude Code のプラグイン定義とマーケットプレイス
 .codex-plugin/    Codex のプラグイン定義
@@ -137,6 +137,9 @@ skills/pcb-pipeline/
 cd skills/pcb-pipeline
 uv run --with numpy python3 -m unittest discover -s tests
 ```
+
+`tests/test_stitch_kicad.py` は KiCad で小さな基板を作って DRC まで流す。`KICAD_PYTHON`
+(pcbnew を読める python) と `KICAD_CLI` を指定したときだけ動き、無ければ飛ばす。
 
 ## ライセンス
 

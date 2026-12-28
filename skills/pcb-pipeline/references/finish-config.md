@@ -52,7 +52,7 @@ $(scripts/kicad_python.sh) scripts/finish_board.py board.kicad_pcb post board/fi
 | 名前 | 型 | 意味 |
 | --- | --- | --- |
 | `POURS` | [dict] | ベタ。`net`, `layers` (既定 表裏), `points` (既定 外形から 0.5mm 内側), `priority`。島はビアが無ければ捨てる |
-| `STITCH` | dict | `net` のベタが全層で埋まっている格子点にビアを打つ。`pitch` (既定 3.0)。ビアの届かない島にも 1 本打つ |
+| `STITCH` | dict | `net` のベタが全層で埋まっている格子点にビアを打つ。`pitch` (既定 3.0)、`via_size` (既定 0.6)、`clearance` (既定はネットクラスの最大)。すべての銅層の他ネットの線・ビア・パッドから距離で離す (内層の信号線の上には打たない)。ビアの届かない島にも 1 本打つ |
 | `post_hook(ctx)` | 関数 | 特殊な銅 (電極、マスク開口) などを足す |
 
 post は最初に、配線用の禁止領域を外し、前回のベタとステッチングを消し、ルータの

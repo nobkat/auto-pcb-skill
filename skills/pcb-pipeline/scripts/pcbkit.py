@@ -25,6 +25,8 @@ import sys
 
 import pcbnew
 
+from clearance import Obstacles
+
 TAG = "auto-pcb"
 PRE, KEEP, ROUTE, POST = (f"{TAG}-{s}-" for s in ("pre", "keep", "route", "post"))
 HOLE_PREFIX = "MH"   # 取付穴の部品番号
@@ -125,6 +127,17 @@ def set_copper_layers(board, count: int, planes=()) -> str:
     return f"{count} copper layers: {kinds}"
 
 
+def net_class_clearance(board, fallback: float = 0.2) -> float:
+    """ネットクラスのクリアランスのうち一番大きいもの (mm)。読めなければ fallback。"""
+    try:
+        ns = board.GetDesignSettings().m_NetSettings
+        values = [ns.GetDefaultNetclass().GetClearance()]
+        values += [nc.GetClearance() for _, nc in ns.GetNetclasses().items()]
+        return max(to_mm(v) for v in values)
+    except Exception:
+        return fallback
+
+
 class Ctx:
     """編集前に読んだ基板の数値と、このスクリプトが足したものの控え。"""
 
@@ -149,10 +162,22 @@ class Ctx:
                     hole=hole))
         # 穴: (x, y, 半径, ネット)。ビアと穴のあるパッド
         self.holes = [(p["center"][0], p["center"][1], p["hole"], p["net"]) for p in self.pads if p["hole"]]
+        # 基板にすでにある銅 (ルータの線とビア、固定配線)。ステッチングが他ネットを避けるのに使う
+        # (ネット, 層, 始点, 終点, 半幅)。ビアは層 "*" で始点と終点が同じ
+        self.board_copper = []
         for t in board.GetTracks():
-            if t.GetClass() == "PCB_VIA":
+            cls = t.GetClass()
+            if cls == "PCB_VIA":
                 q = t.GetPosition()
-                self.holes.append((to_mm(q.x), to_mm(q.y), to_mm(t.GetDrillValue()) / 2, t.GetNetname()))
+                x, y = to_mm(q.x), to_mm(q.y)
+                self.holes.append((x, y, to_mm(t.GetDrillValue()) / 2, t.GetNetname()))
+                self.board_copper.append((t.GetNetname(), "*", (x, y), (x, y), to_mm(t.GetWidth(pcbnew.F_Cu)) / 2))
+            else:
+                ends = [t.GetStart(), t.GetMid(), t.GetEnd()] if cls == "PCB_ARC" else [t.GetStart(), t.GetEnd()]
+                ends = [(to_mm(q.x), to_mm(q.y)) for q in ends]
+                for a, b in zip(ends, ends[1:]):
+                    self.board_copper.append((t.GetNetname(), t.GetLayerName(), a, b, to_mm(t.GetWidth()) / 2))
+        self.clearance = net_class_clearance(board)
         self.mount = []                # 取付穴 (x, y, 避ける半径)
         for fp in board.GetFootprints():
             if fp.GetReference().startswith(HOLE_PREFIX):
@@ -193,6 +218,26 @@ class Ctx:
         """ルータが信号を引く銅層 (電源層を除く)。"""
         b = self.board
         return [n for n in self.copper if b.GetLayerType(b.GetLayerID(n)) != pcbnew.LT_POWER]
+
+    def obstacles(self) -> Obstacles:
+        """貫通ビアにとっての障害物: すべての層の線・ビア・パッド。
+
+        基板に元からある銅と、このスクリプトが足した線とビアの両方。パッドは外接矩形で見る。
+        """
+        obs = Obstacles()
+        for p in self.pads:
+            obs.rect(p["net"], *p["rect"])
+        for net, layer, (ax, ay), (bx, by), hw in self.board_copper:
+            if layer == "*":
+                obs.circle(net, ax, ay, hw)
+            else:
+                obs.segment(net, ax, ay, bx, by, hw, layer)
+        for net, width, pts, layer in self.tracks:
+            for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+                obs.segment(net, ax, ay, bx, by, width / 2, layer)
+        for net, x, y, r in self.vias:
+            obs.circle(net, x, y, r)
+        return obs
 
     # ---- 足す ----
     def zone(self, net: str, layer: str, points, name: str, priority: int = 0, thermal: bool = False,
@@ -405,28 +450,41 @@ def _far_from_holes(ctx: Ctx, x: float, y: float, gap: float) -> bool:
     return all(((x - hx) ** 2 + (y - hy) ** 2) ** 0.5 - hr - 0.15 >= gap for hx, hy, hr, _ in ctx.holes)
 
 
-def stitch(ctx: Ctx, net: str, pitch: float = 3.0, margin: float = 2.0, hole_gap: float = 0.3) -> int:
-    """net のベタがすべての層で埋まっている格子点にビアを打つ。ロックしない。"""
+def stitch(ctx: Ctx, net: str, pitch: float = 3.0, margin: float = 2.0, hole_gap: float = 0.3,
+           via_size: float = 0.6, clearance: float = None) -> int:
+    """net のベタがすべての層で埋まっている格子点にビアを打つ。ロックしない。
+
+    ベタの層だけでなく、すべての銅層の他ネットの線・ビア・パッドから、ビアの半径と
+    クリアランス (省けばネットクラスの最大) の分だけ離れた点にだけ打つ。内層を信号層に
+    使う基板では、ベタの層だけを見ると内層の線の上に打って短絡させる。
+    """
     zones = ctx.pours.get(net, [])
     if not zones:
         return 0
+    gap = ctx.clearance if clearance is None else clearance
+    obs = ctx.obstacles()
     l, t, r, b = ctx.edges
     n = 0
     y = t + margin
     while y < b - margin:
         x = l + margin
         while x < r - margin:
-            if _filled_everywhere(ctx, zones, x, y) and _far_from_holes(ctx, x, y, hole_gap):
-                ctx.via(net, x, y, locked=False)
+            if (_filled_everywhere(ctx, zones, x, y) and _far_from_holes(ctx, x, y, hole_gap)
+                    and obs.via_fits(net, x, y, via_size / 2, gap)):
+                ctx.via(net, x, y, via_size, locked=False)
                 n += 1
             x += pitch
         y += pitch
     return n
 
 
-def patch_islands(ctx: Ctx, net: str, hole_gap: float = 0.3, step: float = 0.2) -> int:
-    """ビアもスルーホールも無いベタの島に 1 本ずつビアを打つ。無いと DRC が未接続にする。"""
+def patch_islands(ctx: Ctx, net: str, hole_gap: float = 0.3, step: float = 0.2, via_size: float = 0.6,
+                  clearance: float = None) -> int:
+    """ビアもスルーホールも無いベタの島に 1 本ずつビアを打つ。無いと DRC が未接続にする。
+    他ネットの銅の避け方は stitch と同じ。"""
     zones = ctx.pours.get(net, [])
+    gap = ctx.clearance if clearance is None else clearance
+    obs = ctx.obstacles()
     anchors = [(x, y) for x, y, _, n in ctx.holes if n == net]
     patched = 0
     for layer, zone in zones:
@@ -442,13 +500,14 @@ def patch_islands(ctx: Ctx, net: str, hole_gap: float = 0.3, step: float = 0.2) 
                 xx = x0 + step
                 while xx < x1:
                     if (ol.PointInside(pt(xx, yy)) and _filled_everywhere(ctx, zones, xx, yy)
-                            and _far_from_holes(ctx, xx, yy, hole_gap)):
+                            and _far_from_holes(ctx, xx, yy, hole_gap)
+                            and obs.via_fits(net, xx, yy, via_size / 2, gap)):
                         found = (xx, yy)
                         break
                     xx += step
                 yy += step
             if found:
-                ctx.via(net, found[0], found[1], locked=False)
+                ctx.via(net, found[0], found[1], via_size, locked=False)
                 anchors.append(found)
                 patched += 1
     return patched

@@ -185,9 +185,10 @@ def post(pcb_path: str, conf) -> list:
     ctx.fill()
     stitch = cfg(conf, "STITCH")
     if stitch:
-        n = pcbkit.stitch(ctx, stitch["net"], stitch.get("pitch", 3.0))
+        size, gap = stitch.get("via_size", 0.6), stitch.get("clearance")
+        n = pcbkit.stitch(ctx, stitch["net"], stitch.get("pitch", 3.0), via_size=size, clearance=gap)
         ctx.fill()
-        patched = pcbkit.patch_islands(ctx, stitch["net"])
+        patched = pcbkit.patch_islands(ctx, stitch["net"], via_size=size, clearance=gap)
         ctx.fill()
         notes.append(f"{n} {stitch['net']} stitching via(s), {patched} more for islands")
     board.Save(pcb_path)
